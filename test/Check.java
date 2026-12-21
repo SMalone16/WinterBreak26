@@ -16,6 +16,16 @@ public class Check {
             assert clean(i*180+30)&&clean(i*180-30);
             assert !clean(i*180+31)&&!clean(i*180-31);
         }
+        var landing=new Landing();
+        landing.launch(179,10);
+        assert !landing.touchdown(-179);
+        landing.launch(90,20);
+        assert !landing.touchdown(-90);
+        landing.launch(0,30);
+        assert landing.touchdown(90) && !landing.touchdown(90);
+        landing.launch(0,40);
+        landing.clear();
+        assert !landing.touchdown(70);
         var s=new Skates(359);
         s.step(1,true,false,0,false,true);
         s.step(2,false,false,0,false,true);

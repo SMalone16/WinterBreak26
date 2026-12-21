@@ -29,6 +29,7 @@ import winter.Rules.Pose;
 
 public final class Winter extends JavaPlugin implements Listener {
     static final String CHANNEL="pawling:winter";
+    static final String GLIDE="pawling:glide";
     final Valley valley=new Valley();
     World world;
     Plan map;
@@ -46,6 +47,8 @@ public final class Winter extends JavaPlugin implements Listener {
         long fall, lastUse=-100, jumpUntil=-1;
         double throttle;
         Skates blades;
+        final Landing landing=new Landing();
+        boolean localMotion() { return p.getListeningPluginChannels().contains(GLIDE); }
         Ride ride=Ride.WALK;
         Guest(Player p) {
             this.p=p;
@@ -67,7 +70,7 @@ public final class Winter extends JavaPlugin implements Listener {
         void change(Ride mode) {
             seats.remove(p.getUniqueId());
             trainSeats.remove(p.getUniqueId());
-            blades=null; throttle=0;
+            blades=null; throttle=0; landing.clear(); jumpUntil=-1;
             ride=mode;
             p.setFallDistance(0);
             if(!p.isDead()) p.setVelocity(new Vector());
@@ -103,6 +106,7 @@ public final class Winter extends JavaPlugin implements Listener {
         saveDefaultConfig(); threshold=Math.max(1,getConfig().getInt("train-threshold",20));
         getServer().getPluginManager().registerEvents(this,this);
         getServer().getMessenger().registerOutgoingPluginChannel(this,CHANNEL);
+        getServer().getMessenger().registerOutgoingPluginChannel(this,GLIDE);
         getServer().getScheduler().runTaskTimer(this,this::run,1,1);
     }
     @Override public void onDisable(){
@@ -321,9 +325,11 @@ public final class Winter extends JavaPlugin implements Listener {
         if(command.getName().equals("village")){home(g);return true;}
         if(g.ride==Ride.TRAIN||g.ride==Ride.SANTA) {home(g);return true;}
         if(command.getName().equals("sleigh")){
-            if(g.ride==Ride.FLY) {land(g);return true;}
+            if(g.ride==Ride.FLY) {land(g);frame(g);return true;}
             g.change(Ride.FLY);g.fall=0;
-            p.setVelocity(new Vector(0,.55,0));bell(p);
+            if(!g.localMotion()) p.setVelocity(new Vector(0,.55,0));
+            frame(g);
+            bell(p);
             tell(p,"Mouse steers • W accelerate • S brake • Space climb • Shift descend • /slay land");
             return true;
         }
@@ -351,15 +357,18 @@ public final class Winter extends JavaPlugin implements Listener {
     void ride(Guest g){
         Player p=g.p;
         if(g.ride==Ride.FLY){
-            Input i=p.getCurrentInput();
-            g.throttle=Math.clamp(g.throttle+(i.isBackward()?-.083:i.isForward()?.04:-.008),0,.88);
             Location l=p.getLocation();
-            Vector v=l.getDirection().multiply(g.throttle);
-            double climb=i.isSneak()?-.42:i.isJump()?.46:v.getY()+.04;
-            if(l.getY()>124)climb=Math.min(climb,-.15);
-            if(l.getY()<62)climb=.35;
-            v.setY(climb);
-            p.setVelocity(v);
+            if(!g.localMotion()){
+                // Fallback for browsers predating the glide channel.
+                Input i=p.getCurrentInput();
+                g.throttle=i.isBackward()?Math.max(0,g.throttle-.19):
+                        i.isForward()?Math.min(1.9,g.throttle+.115):g.throttle*.986;
+                Vector v=l.getDirection().multiply(g.throttle);
+                double climb=i.isSneak()?-.78:i.isJump()?.85:Math.clamp(v.getY(),-.85,.85);
+                if(l.getY()>124)climb=Math.min(climb,-.15);
+                if(l.getY()<62)climb=.35;
+                p.setVelocity(v.setY(climb));
+            }
             if(tick%4==0)world.spawnParticle(g.done>0?Particle.END_ROD:Particle.SNOWFLAKE,l,3,.35,.08,.35,.005);
         }else if(tick%2==0){
             Pose q;
@@ -380,17 +389,37 @@ public final class Winter extends JavaPlugin implements Listener {
     void wipe(Guest g){
         if(g.fall>tick || g.ride!=Ride.WALK || g.p.isDead())return;
         Player p=g.p;
-        g.blades=null;g.fall=tick+30;
+        g.blades=null;g.landing.clear();g.fall=tick+30;
         p.setHealth(Math.max(0,p.getHealth()-4));
         world.spawnParticle(Particle.SNOWFLAKE,p.getLocation(),32,.5,.3,.5,.13);
         p.playSound(p.getLocation(),Sound.BLOCK_GLASS_BREAK,.65f,.65f);
         tell(p,"Wipeout! −2 hearts");
     }
+    // Read actual takeoff and touchdown packets, including when network jitter
+    // batches several positions into one server tick. Never steer a local client
+    // back toward a stale heading or overwrite its collision-resolved velocity.
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
+    public void movement(PlayerMoveEvent event) {
+        Guest g=guests.get(event.getPlayer());
+        if(g==null || g.ride!=Ride.WALK || g.fall>tick || !event.hasChangedPosition() || !g.localMotion())return;
+        Location from=event.getFrom(),to=event.getTo();
+        if(to.getWorld()!=world || from.getWorld()!=world || from.distanceSquared(to)>16){
+            g.landing.clear();return;
+        }
+        double dy=to.getY()-from.getY();
+        if(!g.landing.active && dy>.18 && from.clone().subtract(0,.08,0).getBlock().getType()==Material.PACKED_ICE){
+            g.landing.launch(from.getYaw(),tick);
+        }
+        if(!g.landing.active)return;
+        if(tick-g.landing.tick>60 || to.getBlock().isLiquid()){g.landing.clear();return;}
+        if(dy<=0 && to.clone().subtract(0,.012,0).getBlock().isSolid()
+                && g.landing.touchdown(to.getYaw()))wipe(g);
+    }
     // Input and movement often arrive in one network batch. Capture takeoff before the
     // client position moves above the ice, including short taps between scheduler ticks.
     @EventHandler public void input(PlayerInputEvent e){
         Guest g=guests.get(e.getPlayer());
-        if(g==null||g.ride!=Ride.WALK||g.fall>tick||!e.getInput().isJump()||g.p.getCurrentInput().isJump())return;
+        if(g==null||g.ride!=Ride.WALK||g.fall>tick||g.localMotion()||!e.getInput().isJump()||g.p.getCurrentInput().isJump())return;
         Location at=g.p.getLocation();
         if(at.clone().subtract(0,.15,0).getBlock().getType()!=Material.PACKED_ICE)return;
         if(g.blades==null)g.blades=new Skates(at.getYaw());
@@ -398,6 +427,12 @@ public final class Winter extends JavaPlugin implements Listener {
     }
     void skate(Guest g){
         Player p=g.p;
+        if(g.localMotion()){
+            if(tick%5==0 && g.fall<=tick && p.getCurrentInput().isForward()
+                    && p.getLocation().subtract(0,.08,0).getBlock().getType()==Material.PACKED_ICE)
+                world.spawnParticle(Particle.SNOWFLAKE,p.getLocation(),2,.1,.05,.1,.015);
+            return;
+        }
         if(g.fall>tick) {p.setVelocity(new Vector(0,Math.min(0,p.getVelocity().getY()),0));return;}
         Location loc=p.getLocation();
         boolean ice=loc.clone().subtract(0,.15,0).getBlock().getType()==Material.PACKED_ICE;
@@ -475,7 +510,8 @@ public final class Winter extends JavaPlugin implements Listener {
     }
     void frame(Guest g){
         Player p=g.p;
-        if(!p.getListeningPluginChannels().contains(CHANNEL)||p.getWorld()!=world)return;
+        String channel=g.localMotion()?GLIDE:CHANNEL;
+        if(!p.getListeningPluginChannels().contains(channel)||p.getWorld()!=world)return;
         StringBuilder b=new StringBuilder();
         b.append(g.ride).append(' ').append(g.blades==null?"-":centi(g.blades.yaw)).append(' ')
                 .append(g.seconds).append(' ').append(g.heat).append(' ').append(g.hits).append(' ').append(g.broken)
@@ -502,8 +538,8 @@ public final class Winter extends JavaPlugin implements Listener {
             if(Math.hypot(p.getX(),48-p.getZ())<46)row(detail,"Station",new Pose(.5,68.5,47.93,180));
             for(var home:map.homes)if(Math.hypot(home.x()-p.getX(),home.z()-p.getZ())<45)
                 row(detail,"eave",new Pose(home.x()+.5,67,home.z()+.5+Math.signum(-home.z())*2.1,0));
-            p.sendPluginMessage(this,CHANNEL,detail.toString().getBytes(StandardCharsets.UTF_8));
+            p.sendPluginMessage(this,channel,detail.toString().getBytes(StandardCharsets.UTF_8));
         }
-        p.sendPluginMessage(this,CHANNEL,b.toString().getBytes(StandardCharsets.UTF_8));
+        p.sendPluginMessage(this,channel,b.toString().getBytes(StandardCharsets.UTF_8));
     }
 }

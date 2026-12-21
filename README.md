@@ -4,7 +4,7 @@ The town tree marks Lantern Square. Follow the market stalls to the frozen pond 
 
 ## Start a class
 
-In the [TigerCraft Codespace](https://github.com/SMalone16/mc-web-client2026/tree/tigercraft), use the updated `tigercraft` branch and a fresh session.
+In the [TigerCraft Codespace](https://github.com/SMalone16/mc-web-client2026/tree/tigercraft), use the updated `tigercraft` branch and your usual session name. The 1.0.1 movement update can reuse a 1.0.0 Winter Break world. Stop Paper, pull the latest client, start the same session, then reload each browser.
 
 ```bash
 SESSION=lantern bash startup.sh --lab 19
@@ -21,7 +21,7 @@ Alternatively select **19** alone in the picker. Wait for Paper to finish starti
 | Jump | Tap Space and hold A or D to spin. Land within 30° of takeoff or its opposite. A wipeout costs two hearts. |
 | Fish | Right-click the chest between the holes to borrow a rod. Cast into open water and reel in when the float dips. A jumping ribbon trout can knock you down. |
 | Warm up | Right-click a villager or counter, select the treat and hold use. Gingerbread adds 25 warmth, potatoes 45, hot chocolate 60 and full health. Warmth normally drops one point every five seconds. At zero, you lose one heart every five seconds. |
-| Fly | Use `/sleigh` or `/slay`. Look to steer, W accelerates, S brakes, Space climbs and Shift descends. Repeat the command under open sky to land. |
+| Fly | Use `/sleigh` or `/slay`. Look or use A/D to steer. W accelerates to 38 blocks per second at 20 TPS. Release W to coast, hold S to brake, Space to climb or Shift to descend. Repeat the command under open sky to land. |
 | Help Santa | Find him while he is home. Right-click nearby or use `/work` on foot. Use the crafting table, then the loom. Right-click the cottage door matching the color in your HUD. Get a star cookie and a sparkling flight trail. |
 | Midnight ride | At 11:24 PM game time Santa boards by the square for 30 real seconds at 20 TPS. Use `/board` within eight blocks of the sleigh. Six guests can ride and more can join in flight if a seat opens. Use `/board` again to leave. |
 | Merry Express | Use `/board` near a carriage for a voluntary ride. Repeat to return to the square. The train is heated. |
@@ -46,8 +46,8 @@ This compiles and runs the pure Java tests before packaging. For the optional re
 
 * `Plan` lays out the village and reserves an empty protected green depot for a future Grinch quest. No Grinch encounter is active.
 * `Valley` writes terrain and structures into chunk data. Use a fresh session to see new terrain revisions.
-* `Rules` holds the skating, seating, conduct and route calculations. `Winter` handles Paper events, persistence and the outbound `pawling:winter` channel.
-* `client/winter.mjs` is the source for the matching TigerCraft `src/winter.mjs`. It uses the client's existing pose helpers. Keep them in sync when changing the protocol. Pin the rebuilt plugin after committing it.
+* `Rules` holds the skating, seating, conduct and route calculations. `Winter` handles Paper events, persistence and the outgoing channels. Browsers registering `pawling:glide` drive skating and flight locally through Mineflayer physics. Paper judges the actual takeoff and landing angles. Older browsers use `pawling:winter` with server velocity updates.
+* `client/winter.mjs` and `client/winterMotion.mjs` mirror the TigerCraft modules under `src/`. The renderer uses the client's existing pose helpers. Keep them in sync when changing the protocol. Pin the rebuilt plugin after committing it.
 
 ### Multiplayer checks for a fresh world
 

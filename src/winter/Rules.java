@@ -14,6 +14,19 @@ final class Rules {
     }
     static boolean clean(double delta) { return Math.abs(Math.IEEEremainder(delta,180)) <= 30; }
 
+    static final class Landing {
+        boolean active;
+        double takeoff;
+        long tick;
+        void launch(double yaw,long now){active=true;takeoff=yaw;tick=now;}
+        void clear(){active=false;}
+        boolean touchdown(double yaw){
+            if(!active)return false;
+            clear();
+            return !clean(yaw-takeoff);
+        }
+    }
+
     static final class Skates {
         double yaw, speed, takeoff, travel;
         boolean w,s,j,air,fast;

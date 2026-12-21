@@ -2,7 +2,10 @@ import * as THREE from 'three'
 import { Buffer } from 'buffer'
 import { rig, targetPose } from './wrestlingPoses.mjs'
 
+import { attachMotion } from './winterMotion.mjs'
+
 const rad = Math.PI / 180
+const glide = 'pawling:glide'
 const channel = 'pawling:winter'
 const red = 0xd32036, cranberry = 0x881730, green = 0x11604b, gold = 0xffbe48
 const white = 0xfff6df, dark = 0x251c2b, brown = 0x874736, tan = 0xd58a54
@@ -270,7 +273,7 @@ export function decode (data) {
 export function attachWinter (bot, viewer, getWorld) {
   const client = bot._client
   const cache = new Map(), objects = new Map(), falls = new Map()
-  let world, status, details, panel, last, loop, previous = 0, perspective
+  let world, status, details, panel, last, loop, previous = 0, perspective, driver
   let entities, original, restore = []
   function clearPoses () {
     for (const undo of restore) undo()
@@ -336,6 +339,8 @@ export function attachWinter (bot, viewer, getWorld) {
     }
   }
   function stop () {
+    driver?.dispose()
+    driver = undefined
     cancelAnimationFrame(loop)
     camera(false)
     unhook()
@@ -397,18 +402,24 @@ export function attachWinter (bot, viewer, getWorld) {
         root.children[i].rotation.x = .09 * Math.cos(now / 140 + i)
       }
     }
-    if (status.yaw !== '-') hint = 'W glide ×2 boost   •   S brake ×2 stop   •   A/D turn   •   Space jump'
-    if (status.mode === 'FLY') hint = 'W / S speed   •   Look to steer   •   Space ↑   •   Shift ↓   •   /slay land'
+    if (driver?.motion.skating || status.yaw !== '-') hint = 'W glide ×2 boost   •   S brake ×2 stop   •   A/D turn   •   Space jump'
+    if (status.mode === 'FLY') {
+      const speed = driver ? Math.round(driver.motion.speed * 20) + ' b/s   •   ' : ''
+      hint = speed + 'W boost   •   S brake   •   Look to steer   •   Space ↑   •   Shift ↓   •   /slay land'
+    }
     if (status.mode === 'TRAIN') hint = status.seconds ? 'Merry Express   •   ' + status.seconds + 's remaining' : 'Merry Express   •   /board to leave'
     if (status.mode === 'SANTA') hint = 'Midnight flight   •   /board to leave'
     if (falls.has(me.id)) hint = 'Wipeout!   −2 ♥'
     camera(status.mode === 'FLY' || falls.has(me.id))
     if (panel.textContent !== hint) panel.textContent = hint
   }
-  client.once('login', () => client.writeChannel?.('minecraft:register', [channel]))
+  client.once('login', () => {
+    client.writeChannel?.('minecraft:register', [channel])
+    if (typeof bot.spoofControlState === 'function') client.writeChannel?.('minecraft:register', [glide])
+  })
   client.once('end', stop)
   client.on('custom_payload', packet => {
-    if (packet.channel !== channel || !packet.data || packet.data.length > 16384) return
+    if ((packet.channel !== channel && packet.channel !== glide) || !packet.data || packet.data.length > 16384) return
     const data = decode(packet.data)
     if (!data) return
     last = performance.now()
@@ -417,7 +428,9 @@ export function attachWinter (bot, viewer, getWorld) {
       status = data
       falls.clear()
       for (const { key, angle } of data.rows) if (key.startsWith('fall')) falls.set(+key.slice(4), angle)
-      if (status.yaw !== '-' && bot.entity) void bot.look(Math.PI - Number(status.yaw) / 100 * rad, bot.entity.pitch, true)
+      if (packet.channel === glide) {
+        driver ??= attachMotion(bot, () => status && { mode: status.mode, down: falls.has(bot.entity?.id) })
+      } else if (status.yaw !== '-' && bot.entity) void bot.look(Math.PI - Number(status.yaw) / 100 * rad, bot.entity.pitch, true)
     }
     sync(data)
     if (panel) return
