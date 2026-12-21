@@ -1,0 +1,19 @@
+name: WinterBreak26
+version: 1.0.0
+api-version: '1.21.11'
+main: winter.Winter
+load: STARTUP
+commands:
+  sleigh:
+    aliases: [slay]
+    description: Launch a flying sleigh or land safely
+  winter:
+    description: Show the village guide and your current delivery
+  ride:
+    description: Board Santa's sleigh or the Merry Express nearby
+    aliases: [board]
+  village:
+    description: Return to Lantern Square
+    aliases: [spawn]
+  work:
+    description: Accept a toy order while standing beside Santa
