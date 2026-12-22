@@ -2,10 +2,11 @@ import * as THREE from 'three'
 import { Buffer } from 'buffer'
 import { rig, targetPose } from './wrestlingPoses.mjs'
 
+import { startWinterMusic } from './winterMusic.mjs'
 import { attachMotion } from './winterMotion.mjs'
 
 const rad = Math.PI / 180
-const glide = 'pawling:glide'
+const glide = 'pawling:runners'
 const channel = 'pawling:winter'
 const red = 0xd32036, cranberry = 0x881730, green = 0x11604b, gold = 0xffbe48
 const white = 0xfff6df, dark = 0x251c2b, brown = 0x874736, tan = 0xd58a54
@@ -141,22 +142,6 @@ function rail (b, engine) {
   }
 }
 
-function trout (b) {
-  b(0, 0, 0, .53, .64, 1.42, 0x0b999e)
-  b(0, -.217, 0, .55, .22, 1.23, white)
-  b(0, .1, -.82, .18, .72, .33, cranberry)
-  b(0, .21, -.28, .12, .53, .39, red)
-  b(0, 0, .2, .57, .68, .18, red)
-  b(0, .41, .49, .56, .16, .45, red)
-  b(0, .54, .33, .28, .16, .25, red)
-  b(0, .64, .18, .16, .16, .16, white)
-  for (const k of [-1, 1]) {
-    b(.28 * k, .09, .52, .07, .18, .18, white)
-    b(.33 * k, .09, .54, .05, .1, .1, dark)
-    b(.32 * k, -.03, -.2, .22, .09, .32, gold)
-  }
-}
-
 function stringLights (b, h, phase) {
   if (!h) {
     for (let i = -9; i <= 9; i++) {
@@ -244,7 +229,6 @@ export function model (kind) {
     }
   } else if (kind === 'fly') add(b => sled(b, false))
   else if (kind === 'engine' || kind === 'coach') add(b => rail(b, kind === 'engine'))
-  else if (kind === 'fish') add(trout)
   else if (kind === 'eave' || /^fir([6-9]|1[0-5])$/.test(kind)) {
     for (let i = -1; i < 2; i++) add(b => stringLights(b, Number(kind.slice(3)) || 0, i), 'wire' + i)
   } else throw Error('Unknown winter model')
@@ -263,17 +247,17 @@ export function decode (data) {
     const [id, ...values] = line.split(' ')
     if (values.length !== 4 || !values.every(x => Number.isFinite(+x) && Math.abs(+x) <= 1e9)) continue
     const [x, y, z, angle] = values.map(v => +v / 100)
-    if (!(lights ? /^(fir([6-9]|1[0-5])|eave|bonnet|tophat|Cocoa|Bakery|Hearth|Station)$/ : /^(rail[0-5]|north|santa|fish|(fall|fly)\d+)$/).test(id)) continue
+    if (!(lights ? /^(fir([6-9]|1[0-5])|eave|bonnet|tophat|Cocoa|Bakery|Hearth|Station)$/ : /^(rail[0-5]|north|santa|(fall|fly)\d+)$/).test(id)) continue
     const kind = id.startsWith('rail') ? (id === 'rail0' ? 'engine' : 'coach') : id.replace(/^fly\d+$/, 'fly')
     rows.push({ key: lights ? [id, x, z].join(':') : id, kind, x, y, z, angle })
   }
   return { lights, rows, mode, yaw, seconds: +seconds, heat: +heat, hits: +hits, blocks: +blocks, task: task.join(' ') }
 }
 
-export function attachWinter (bot, viewer, getWorld) {
+export function attachWinter (bot, viewer, getWorld, frames, options) {
   const client = bot._client
   const cache = new Map(), objects = new Map(), falls = new Map()
-  let world, status, details, panel, last, loop, previous = 0, perspective, driver
+  let world, status, details, panel, last, stopMusic, previous = 0, perspective, driver
   let entities, original, restore = []
   function clearPoses () {
     for (const undo of restore) undo()
@@ -341,7 +325,10 @@ export function attachWinter (bot, viewer, getWorld) {
   function stop () {
     driver?.dispose()
     driver = undefined
-    cancelAnimationFrame(loop)
+    stopMusic?.()
+    stopMusic = undefined
+    const index = frames.indexOf(frame)
+    if (index >= 0) frames.splice(index, 1)
     camera(false)
     unhook()
     falls.clear()
@@ -354,9 +341,10 @@ export function attachWinter (bot, viewer, getWorld) {
     panel?.remove()
     panel = world = details = status = undefined
   }
-  function frame (now) {
+  function frame () {
+    if (driver?.track.active) bot.physics?.flushWinterFrame?.()
+    const now = performance.now()
     if (now - last > 5000) return stop()
-    loop = requestAnimationFrame(frame)
     if (!status || !bot.entity) return
     const next = getWorld()
     if (world !== next || entities !== next?.entities) {
@@ -372,7 +360,13 @@ export function attachWinter (bot, viewer, getWorld) {
     }
     const alpha = 1 - Math.exp(-Math.max(1, now - previous) / 54)
     previous = now
-    const me = bot.entity, pos = me.position
+    const me = bot.entity
+    camera(status.mode === 'FLY' || falls.has(me.id))
+    const pose = driver?.track.sample(me, now)
+    const pos = pose?.pos ?? me.position
+    if (pose) {
+      viewer.backend?.updateCamera(pos, pose.yaw, me.pitch, { instant: true })
+    }
     let hint = 'Lantern Hollow   •   /winter   •   /sleigh'
     const wave = .82 + .18 * Math.cos(now / 420)
     for (const [key, obj] of objects) {
@@ -388,15 +382,19 @@ export function attachWinter (bot, viewer, getWorld) {
       if (key === 'north' && distance < 8) hint = '/board   •   Santa’s midnight ride'
       if (key.startsWith('rail') && distance < 7) hint = '/board   •   Merry Express'
       const mine = key === 'fly' + me.id
+      if (mine) {
+        root.position.set(pos.x, pos.y, pos.z)
+        root.rotation.set(-(pose?.pitch ?? 0), (pose?.heading ?? me.yaw) - Math.PI, pose?.bank ?? 0, 'YXZ')
+        continue
+      }
       const a = distance > 100 || Math.hypot(t.x - obj.x, t.y - obj.y, t.z - obj.z) > 5 ? 1 : alpha
       obj.x += (t.x - obj.x) * a
       obj.y += (t.y - obj.y) * a
       obj.z += (t.z - obj.z) * a
       const delta = -t.angle * rad - obj.yaw
       obj.yaw += Math.atan2(Math.sin(delta), Math.cos(delta)) * a
-      root.position.set(mine ? pos.x : obj.x, mine ? pos.y - .48 : obj.y, mine ? pos.z : obj.z)
-      root.rotation.y = mine ? me.yaw - Math.PI : obj.yaw
-      if (key === 'fish') root.rotation.x = (t.x - .5) * Math.sign(-t.angle) * .14
+      root.position.set(obj.x, obj.y, obj.z)
+      root.rotation.y = obj.yaw
       if (key === 'north') for (let i = 1; i < root.children.length; i++) {
         root.children[i].position.y = .13 * Math.sin(now / 130 + i * 1.3)
         root.children[i].rotation.x = .09 * Math.cos(now / 140 + i)
@@ -404,18 +402,26 @@ export function attachWinter (bot, viewer, getWorld) {
     }
     if (driver?.motion.skating || status.yaw !== '-') hint = 'W glide ×2 boost   •   S brake ×2 stop   •   A/D turn   •   Space jump'
     if (status.mode === 'FLY') {
-      const speed = driver ? Math.round(driver.motion.speed * 20) + ' b/s   •   ' : ''
-      hint = speed + 'W boost   •   S brake   •   Look to steer   •   Space ↑   •   Shift ↓   •   /slay land'
+      const m = driver?.motion
+      const phase = !m?.phase || (m.phase === 'Runway' && !m.speed) ? 'Parked' : m.phase
+      const advice = {
+        Parked: 'W to roll • /sleigh to exit',
+        Runway: 'W accelerate • At 17 b/s pull up with Space',
+        Rotate: 'Space to lift off • A/D steer',
+        Flight: 'A/D bank • Aim up/down • S slow • Shift descend',
+        Descent: 'Ease nose up to flare • S brake after touchdown',
+        Stall: 'Nose down and W to regain speed',
+        Rollout: 'Hold S to stop • /sleigh to exit'
+      }
+      hint = phase + '   •   ' + Math.round((m?.speed ?? 0) * 20) + ' b/s   •   ' + advice[phase]
     }
     if (status.mode === 'TRAIN') hint = status.seconds ? 'Merry Express   •   ' + status.seconds + 's remaining' : 'Merry Express   •   /board to leave'
     if (status.mode === 'SANTA') hint = 'Midnight flight   •   /board to leave'
     if (falls.has(me.id)) hint = 'Wipeout!   −2 ♥'
-    camera(status.mode === 'FLY' || falls.has(me.id))
     if (panel.textContent !== hint) panel.textContent = hint
   }
   client.once('login', () => {
-    client.writeChannel?.('minecraft:register', [channel])
-    if (typeof bot.spoofControlState === 'function') client.writeChannel?.('minecraft:register', [glide])
+    client.writeChannel?.('minecraft:register', typeof bot.spoofControlState === 'function' ? [channel, glide] : [channel])
   })
   client.once('end', stop)
   client.on('custom_payload', packet => {
@@ -430,13 +436,14 @@ export function attachWinter (bot, viewer, getWorld) {
       for (const { key, angle } of data.rows) if (key.startsWith('fall')) falls.set(+key.slice(4), angle)
       if (packet.channel === glide) {
         driver ??= attachMotion(bot, () => status && { mode: status.mode, down: falls.has(bot.entity?.id) })
-      } else if (status.yaw !== '-' && bot.entity) void bot.look(Math.PI - Number(status.yaw) / 100 * rad, bot.entity.pitch, true)
+      }
     }
     sync(data)
     if (panel) return
     panel = document.createElement('div')
     panel.style.cssText = 'position:fixed;bottom:16%;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;text-align:center;padding:6px 14px;border:1px solid #f6ce82;border-radius:6px;color:#fff1d3;background:#123731e0;pointer-events:none;z-index:25;font:600 clamp(11px,1.15vw,15px)/1.5 system-ui'
     document.body.append(panel)
-    loop = requestAnimationFrame(frame)
+    stopMusic = startWinterMusic(bot, options)
+    frames.push(frame)
   })
 }

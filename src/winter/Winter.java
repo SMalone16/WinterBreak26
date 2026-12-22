@@ -29,31 +29,30 @@ import winter.Rules.Pose;
 
 public final class Winter extends JavaPlugin implements Listener {
     static final String CHANNEL="pawling:winter";
-    static final String GLIDE="pawling:glide";
+    static final String GLIDE="pawling:runners";
     final Valley valley=new Valley();
     World world;
     Plan map;
     int threshold;
-    long tick, nextFish=240, launch=-100;
-    int direction;
-    Pose express, fish;
+    long tick;
+    Pose express;
     final Map<Player,Guest> guests=new LinkedHashMap<>();
     final Map<UUID,Integer> seats=new HashMap<>(), trainSeats=new HashMap<>();
     enum Ride { WALK, FLY, SANTA, TRAIN }
     class Guest {
         final Player p;
         final BossBar warmth=Bukkit.createBossBar("Warmth",BarColor.YELLOW,BarStyle.SEGMENTED_10);
-        int heat,hits,broken,served,seconds,job,house,done;
-        long fall, lastUse=-100, jumpUntil=-1;
-        double throttle;
-        Skates blades;
+        int heat,hits,served,seconds,job,house,done;
+        long fall, lastUse=-100, movingUntil;
         final Landing landing=new Landing();
         boolean localMotion() { return p.getListeningPluginChannels().contains(GLIDE); }
         Ride ride=Ride.WALK;
         Guest(Player p) {
             this.p=p;
-            heat=read("heat",100); hits=read("hits",0); broken=read("broken",0);
-            served=read("served",0); seconds=read("seconds",0);
+            heat=read("heat",100); hits=read("hits",0);
+            // Old builds counted legitimate mining toward train rides.
+            served=Math.min(read("served",0),hits*4/threshold);
+            seconds=served>0?read("seconds",0):0;
             job=read("job",0); house=read("house",0); done=read("done",0);
             warmth.addPlayer(p);
         }
@@ -64,21 +63,21 @@ public final class Winter extends JavaPlugin implements Listener {
             p.getPersistentDataContainer().set(key(key),PersistentDataType.INTEGER,val);
         }
         void save() {
-            write("heat",heat);write("hits",hits);write("broken",broken);
+            write("heat",heat);write("hits",hits);
             write("seconds",seconds);write("served",served);write("job",job);write("house",house);write("done",done);
         }
         void change(Ride mode) {
             seats.remove(p.getUniqueId());
             trainSeats.remove(p.getUniqueId());
-            blades=null; throttle=0; landing.clear(); jumpUntil=-1;
+            landing.clear(); movingUntil=0;
             ride=mode;
             p.setFallDistance(0);
             if(!p.isDead()) p.setVelocity(new Vector());
         }
         void mischief() {
-            if(naughty(hits,broken) && ride==Ride.SANTA) home(this);
-            if(naughty(hits,broken) && !naughty(read("hits",0),read("broken",0))) tell(p,"Naughty list • Santa's seats are for nice guests only.");
-            if(seconds==0 && sentence(hits,broken,served,threshold)) {
+            if(naughty(hits) && ride==Ride.SANTA) home(this);
+            if(naughty(hits) && !naughty(read("hits",0))) tell(p,"Naughty list • Santa's seats are for nice guests only.");
+            if(seconds==0 && sentence(hits,served,threshold)) {
                 served++;seconds=TRAIN_SECONDS;
                 boardTrain(this);
                 tell(p,"Three minutes on the Merry Express. Enjoy the view!");
@@ -96,7 +95,7 @@ public final class Winter extends JavaPlugin implements Listener {
         void hud() {
             warmth.setProgress(heat/100.);
             warmth.setColor(heat<=20?BarColor.RED:heat<50?BarColor.BLUE:BarColor.YELLOW);
-            warmth.setTitle("❄  Warmth "+heat+"%   •   "+(naughty(hits,broken)?"Naughty":"Nice")+"   •   "+
+            warmth.setTitle("❄  Warmth "+heat+"%   •   "+(naughty(hits)?"Naughty":"Nice")+"   •   "+
                     (seconds>0?"Express "+seconds+"s":heat<=20?"Get hot cocoa!":task()));
         }
     }
@@ -117,13 +116,13 @@ public final class Winter extends JavaPlugin implements Listener {
         World w=event.getWorld();
         if(w.getGenerator()!=valley || world!=null) return;
         world=w; map=valley.plan(w);
-        w.setGameRule(GameRules.SPAWN_MOBS,false);
-        w.setGameRule(GameRules.RANDOM_TICK_SPEED,0);
+        w.setGameRule(GameRules.SPAWN_MOBS,true);
+        w.setGameRule(GameRules.RANDOM_TICK_SPEED,3);
         w.setGameRule(GameRules.FIRE_SPREAD_RADIUS_AROUND_PLAYER,0);
         w.setGameRule(GameRules.ADVANCE_WEATHER,false);
         w.setGameRule(GameRules.KEEP_INVENTORY,true);
         w.setGameRule(GameRules.RESPAWN_RADIUS,0);
-        w.setGameRule(GameRules.NATURAL_HEALTH_REGENERATION,false);
+        w.setGameRule(GameRules.NATURAL_HEALTH_REGENERATION,true);
         w.setGameRule(GameRules.ADVANCE_TIME,true);
         w.setGameRule(GameRules.SPAWN_WANDERING_TRADERS,false);
         w.getWorldBorder().setCenter(0,0); w.getWorldBorder().setSize(480);
@@ -140,13 +139,14 @@ public final class Winter extends JavaPlugin implements Listener {
     void guide(Guest g){
         tell(g.p,"Lantern Hollow • /village returns here. Right-click stalls for warm food and cocoa.");
         tell(g.p,"Rink • W glide, WW race, A/D turn, S brake, SS stop. Space jumps. Spin in the air and land within 30° forward or backward.");
-        tell(g.p,"Chest between the fishing holes • free rods. Watch for flying fish!");
-        tell(g.p,"/sleigh or /slay to fly • /ride near the train or Santa. His team boards at the square just before midnight.");
-        tell(g.p,"Snowball hits "+g.hits+" • broken blocks "+g.broken+" • "+g.task());
+        tell(g.p,"Mine and build from |X| or |Z| 58 onward. The workshop and green depot are protected.");
+        tell(g.p,"/sleigh or /slay on flat ground • /ride near the train or Santa. His team boards at the square just before midnight.");
+        tell(g.p,"Snowball hits "+g.hits+" • "+g.task());
     }
     @EventHandler public void join(PlayerJoinEvent e){
         Player p=e.getPlayer();
         if(world==null||p.getWorld()!=world)return;
+        if(p.getGameMode()!=GameMode.SURVIVAL)p.setGameMode(GameMode.SURVIVAL);
         Guest g=new Guest(p); guests.put(p,g);
         if(g.read("kit",0)==0) {
             p.getInventory().addItem(new ItemStack(Material.SNOWBALL,16));
@@ -172,11 +172,50 @@ public final class Winter extends JavaPlugin implements Listener {
     @EventHandler public void snow(BlockFormEvent e) {
         if(e.getBlock().getWorld()==world && (e.getNewState().getType()==Material.SNOW || e.getNewState().getType()==Material.ICE))e.setCancelled(true);
     }
-    @EventHandler public void hunger(FoodLevelChangeEvent e){if(guests.containsKey(e.getEntity()))e.setCancelled(true);}
+    boolean protectedAt(Location l) {
+        return l.getWorld()==world && map.protectedArea(l.getBlockX(),l.getBlockZ());
+    }
+    @EventHandler public void hunger(FoodLevelChangeEvent e){
+        Guest g=guests.get(e.getEntity());
+        if(g!=null && (g.ride!=Ride.WALK || protectedAt(g.p.getLocation()))
+                && e.getFoodLevel()<g.p.getFoodLevel())e.setCancelled(true);
+    }
+    @EventHandler public void spawnMob(CreatureSpawnEvent e){
+        if(e.getEntity() instanceof Enemy && protectedAt(e.getLocation()))e.setCancelled(true);
+    }
+    @EventHandler public void explosion(EntityExplodeEvent e){
+        if(e.getLocation().getWorld()==world)e.blockList().removeIf(b->map.protectedArea(b.getX(),b.getZ()));
+    }
+    @EventHandler public void explosion(BlockExplodeEvent e){
+        if(e.getBlock().getWorld()==world)e.blockList().removeIf(b->map.protectedArea(b.getX(),b.getZ()));
+    }
     @EventHandler public void harm(EntityDamageEvent e) {
         if(e.getEntity().getWorld()!=world)return;
-        if(e.getEntity() instanceof Villager || e instanceof EntityDamageByEntityEvent || e.getCause()==EntityDamageEvent.DamageCause.FALL)
-            e.setCancelled(true);
+        Guest g=guests.get(e.getEntity());
+        if(g==null)return;
+        if(e instanceof EntityDamageByEntityEvent attack) {
+            Entity source=attack.getDamager();
+            if(source instanceof Player || source instanceof Projectile shot && shot.getShooter() instanceof Player
+                    || protectedAt(g.p.getLocation()) || g.ride!=Ride.WALK)e.setCancelled(true);
+        }
+        if(e.getCause()==EntityDamageEvent.DamageCause.FALL &&
+                (g.ride!=Ride.WALK || protectedAt(g.p.getLocation())))e.setCancelled(true);
+    }
+    // Close the old fishing holes when their protected chunks first load.
+    // Preserve any nonempty chest and leave all wilderness builds alone.
+    @EventHandler public void rink(ChunkLoadEvent e) {
+        if(e.getWorld()!=world || e.isNewChunk())return;
+        Chunk c=e.getChunk();
+        if(c.getZ()!=-2 || (c.getX()!=0 && c.getX()!=-1))return;
+        for(int x=5;x<=7;x++)for(int z=-19;z<=-17;z++){
+            Block b=c.getBlock((c.getX()==0?x:-x)&15,63,z&15);
+            if(b.getType()==Material.WATER || b.getType()==Material.ICE)b.setType(Material.PACKED_ICE,false);
+        }
+        if(c.getX()==0){
+            Block b=c.getBlock(0,64,(-19)&15);
+            if(b.getState() instanceof org.bukkit.block.Chest chest && chest.getBlockInventory().isEmpty())
+                b.setType(Material.AIR,false);
+        }
     }
     @EventHandler(ignoreCancelled=true) public void hit(ProjectileHitEvent e) {
         if(e.getEntity() instanceof Snowball ball && ball.getShooter() instanceof Player p &&
@@ -192,10 +231,6 @@ public final class Winter extends JavaPlugin implements Listener {
         Guest g=guests.get(e.getPlayer()); if(g==null)return;
         Block b=e.getBlock();int x=b.getX(),z=b.getZ();
         if(g.ride!=Ride.WALK || map.protectedArea(x,z)) e.setCancelled(true);
-    }
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true) public void broken(BlockBreakEvent e) {
-        Guest g=guests.get(e.getPlayer());
-        if(g!=null){g.broken++;g.mischief();}
     }
     @EventHandler public void place(BlockPlaceEvent e) {
         Guest g=guests.get(e.getPlayer());if(g==null)return;
@@ -272,13 +307,6 @@ public final class Winter extends JavaPlugin implements Listener {
         }
         if(b==null)return;
         int x=b.getX(),z=b.getZ();
-        if(x==0&&z==-19&&b.getType()==Material.CHEST) {
-            e.setCancelled(true);
-            if(!p.getInventory().contains(Material.FISHING_ROD)) {
-                if(!p.getInventory().addItem(new ItemStack(Material.FISHING_ROD)).isEmpty()){tell(p,"Make space for a rod.");return;}
-            }
-            tell(p,"Cast into either opening. Reel in when the float dips.");return;
-        }
         for(var s:map.shops)if(Math.abs(x-s.x())<=3&&Math.abs(z-s.z())<=2&&b.getY()>=64) {
             e.setCancelled(true);serve(g,s.name());return;
         }
@@ -298,17 +326,6 @@ public final class Winter extends JavaPlugin implements Listener {
             }else tell(p,g.task());
         }
     }
-    @EventHandler public void fishing(PlayerFishEvent e){
-        Guest g=guests.get(e.getPlayer());if(g==null)return;
-        FishHook h=e.getHook();
-        if(e.getState()==PlayerFishEvent.State.FISHING){h.setWaitTime(60,160);}
-        if(e.getState()==PlayerFishEvent.State.CAUGHT_FISH && e.getCaught() instanceof Item item &&
-                Plan.hole(h.getLocation().getBlockX(),h.getLocation().getBlockZ())) {
-            ItemStack trout=new ItemStack(Material.COOKED_SALMON);
-            trout.editMeta(m->m.displayName(Component.text("Ribbon trout",NamedTextColor.AQUA)));
-            item.setItemStack(trout);bell(g.p);tell(g.p,"A ribbon trout! Watch out for its friends.");
-        }
-    }
     Pose santa(){return new Pose(map.wx+.5,64,map.wz+.5,0);}
     Pose car(int i){return train(tick*.22-5.5*i);}
     void boardTrain(Guest g) {
@@ -325,16 +342,25 @@ public final class Winter extends JavaPlugin implements Listener {
         if(command.getName().equals("village")){home(g);return true;}
         if(g.ride==Ride.TRAIN||g.ride==Ride.SANTA) {home(g);return true;}
         if(command.getName().equals("sleigh")){
-            if(g.ride==Ride.FLY) {land(g);frame(g);return true;}
-            g.change(Ride.FLY);g.fall=0;
-            if(!g.localMotion()) p.setVelocity(new Vector(0,.55,0));
-            frame(g);
-            bell(p);
-            tell(p,"Mouse steers • W accelerate • S brake • Space climb • Shift descend • /slay land");
+            if(!g.localMotion()){tell(p,"Reload the TigerCraft browser to use the sleigh.");return true;}
+            if(g.ride==Ride.FLY){
+                if(!canPark(p.isOnGround(),tick,g.movingUntil)){
+                    tell(p,"Descend onto level ground and hold S until stopped.");return true;
+                }
+                g.change(Ride.WALK);frame(g);tell(p,"Parked. Back on foot.");return true;
+            }
+            if(!p.isOnGround() || p.isInWater() || p.isInsideVehicle() || g.fall>tick){
+                tell(p,"Stand on level ground with a clear runway first.");return true;
+            }
+            g.change(Ride.FLY);
+            frame(g);bell(p);
+            tell(p,"Try crossing the rink east-west • W to roll • Space at 17 blocks/s • A/D bank • look to pitch • S to slow");
+            tell(p,"Descend, level out and brake on the ground. /sleigh when stopped to exit.");
             return true;
         }
+        if(g.ride==Ride.FLY){tell(p,"Park the sleigh before boarding.");return true;}
         if(near(p,express,8)) {
-            if(naughty(g.hits,g.broken)){tell(p,"Santa checks his list twice. Only nice guests can board.");return true;}
+            if(naughty(g.hits)){tell(p,"Santa checks his list twice. Only nice guests can board.");return true;}
             int id=seat(seats.values(),6);
             if(id<0){tell(p,"All six seats are taken.");return true;}
             g.change(Ride.SANTA);seats.put(p.getUniqueId(),id);bell(p);
@@ -347,27 +373,12 @@ public final class Winter extends JavaPlugin implements Listener {
         tell(p,"Get near Santa's sleigh or the Merry Express, then use /board.");
         return true;
     }
-    void land(Guest g){
-        Location l=g.p.getLocation();
-        int y=world.getHighestBlockYAt(l)+1;
-        // Never send a player through a ceiling.
-        if(y>l.getY()+2){tell(g.p,"Find open sky to land or use /village.");return;}
-        g.change(Ride.WALK);l.setY(y+.05);g.p.teleport(l);
-    }
     void ride(Guest g){
         Player p=g.p;
         if(g.ride==Ride.FLY){
             Location l=p.getLocation();
-            if(!g.localMotion()){
-                // Fallback for browsers predating the glide channel.
-                Input i=p.getCurrentInput();
-                g.throttle=i.isBackward()?Math.max(0,g.throttle-.19):
-                        i.isForward()?Math.min(1.9,g.throttle+.115):g.throttle*.986;
-                Vector v=l.getDirection().multiply(g.throttle);
-                double climb=i.isSneak()?-.78:i.isJump()?.85:Math.clamp(v.getY(),-.85,.85);
-                if(l.getY()>124)climb=Math.min(climb,-.15);
-                if(l.getY()<62)climb=.35;
-                p.setVelocity(v.setY(climb));
+            if(p.isInWater() || !g.localMotion()){
+                g.change(Ride.WALK);frame(g);return;
             }
             if(tick%4==0)world.spawnParticle(g.done>0?Particle.END_ROD:Particle.SNOWFLAKE,l,3,.35,.08,.35,.005);
         }else if(tick%2==0){
@@ -389,7 +400,7 @@ public final class Winter extends JavaPlugin implements Listener {
     void wipe(Guest g){
         if(g.fall>tick || g.ride!=Ride.WALK || g.p.isDead())return;
         Player p=g.p;
-        g.blades=null;g.landing.clear();g.fall=tick+30;
+        g.landing.clear();g.fall=tick+30;
         p.setHealth(Math.max(0,p.getHealth()-4));
         world.spawnParticle(Particle.SNOWFLAKE,p.getLocation(),32,.5,.3,.5,.13);
         p.playSound(p.getLocation(),Sound.BLOCK_GLASS_BREAK,.65f,.65f);
@@ -401,8 +412,13 @@ public final class Winter extends JavaPlugin implements Listener {
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void movement(PlayerMoveEvent event) {
         Guest g=guests.get(event.getPlayer());
-        if(g==null || g.ride!=Ride.WALK || g.fall>tick || !event.hasChangedPosition() || !g.localMotion())return;
+        if(g==null || !event.hasChangedPosition() || !g.localMotion())return;
         Location from=event.getFrom(),to=event.getTo();
+        if(g.ride==Ride.FLY){
+            if(Math.hypot(to.getX()-from.getX(),to.getZ()-from.getZ())>.075)g.movingUntil=tick+4;
+            return;
+        }
+        if(g.ride!=Ride.WALK || g.fall>tick)return;
         if(to.getWorld()!=world || from.getWorld()!=world || from.distanceSquared(to)>16){
             g.landing.clear();return;
         }
@@ -415,58 +431,11 @@ public final class Winter extends JavaPlugin implements Listener {
         if(dy<=0 && to.clone().subtract(0,.012,0).getBlock().isSolid()
                 && g.landing.touchdown(to.getYaw()))wipe(g);
     }
-    // Input and movement often arrive in one network batch. Capture takeoff before the
-    // client position moves above the ice, including short taps between scheduler ticks.
-    @EventHandler public void input(PlayerInputEvent e){
-        Guest g=guests.get(e.getPlayer());
-        if(g==null||g.ride!=Ride.WALK||g.fall>tick||g.localMotion()||!e.getInput().isJump()||g.p.getCurrentInput().isJump())return;
-        Location at=g.p.getLocation();
-        if(at.clone().subtract(0,.15,0).getBlock().getType()!=Material.PACKED_ICE)return;
-        if(g.blades==null)g.blades=new Skates(at.getYaw());
-        g.jumpUntil=tick+2;
-    }
     void skate(Guest g){
+        if(tick%5!=0 || !g.localMotion() || g.fall>tick)return;
         Player p=g.p;
-        if(g.localMotion()){
-            if(tick%5==0 && g.fall<=tick && p.getCurrentInput().isForward()
-                    && p.getLocation().subtract(0,.08,0).getBlock().getType()==Material.PACKED_ICE)
-                world.spawnParticle(Particle.SNOWFLAKE,p.getLocation(),2,.1,.05,.1,.015);
-            return;
-        }
-        if(g.fall>tick) {p.setVelocity(new Vector(0,Math.min(0,p.getVelocity().getY()),0));return;}
-        Location loc=p.getLocation();
-        boolean ice=loc.clone().subtract(0,.15,0).getBlock().getType()==Material.PACKED_ICE;
-        Input input=p.getCurrentInput();
-        if(g.blades==null){
-            if(!ice)return;
-            g.blades=new Skates(loc.getYaw());
-        }
-        Skates s=g.blades;
-        boolean grounded=loc.clone().subtract(0,.08,0).getBlock().isSolid();
-        boolean requested=g.jumpUntil>=tick;
-        if(s.landedBadly(tick,grounded)){wipe(g);return;}
-        if(!ice&&!s.air&&!requested || p.isInWater() || tick-s.jumped>50&&s.air) {g.blades=null;return;}
-        boolean jump=s.step(tick,input.isForward(),input.isBackward(),(input.isRight()?1:0)-(input.isLeft()?1:0),
-                input.isJump()||requested,grounded||requested);
-        if(s.speed==0&&!s.air&&!input.isRight()&&!input.isLeft())s.yaw=loc.getYaw();
-        double a=Math.toRadians(s.travel);
-        // Leave vertical physics alone between takeoff and landing.
-        if(jump || !s.air) p.setVelocity(new Vector(-Math.sin(a)*s.speed,jump?.55:0,Math.cos(a)*s.speed));
-        if(tick%4==0&&s.speed>.2&&!s.air)world.spawnParticle(Particle.SNOWFLAKE,loc,2,.1,.05,.1,.015);
-    }
-    void fish(){
-        if(tick>=nextFish){
-            launch=tick;direction=ThreadLocalRandom.current().nextBoolean()?1:-1;
-            nextFish=tick+ThreadLocalRandom.current().nextInt(240,500);
-        }
-        double t=(tick-launch)/32.;
-        if(t>1){fish=null;return;}
-        fish=new Pose(.5+direction*(12*t-6),63.9+7*t*(1-t),-17.5,direction*-90);
-        if(t==0||t==1) {
-            world.spawnParticle(Particle.SPLASH,at(fish),20,.4,.15,.4,.05);
-            world.playSound(at(fish),Sound.ENTITY_FISHING_BOBBER_SPLASH,.8f,1);
-        }
-        for(Guest g:guests.values())if(near(g.p,fish.offset(0,-.85,0),1.27))wipe(g);
+        if(p.getCurrentInput().isForward() && p.getLocation().subtract(0,.08,0).getBlock().getType()==Material.PACKED_ICE)
+            world.spawnParticle(Particle.SNOWFLAKE,p.getLocation(),2,.1,.05,.1,.015);
     }
     void run(){
         if(world==null)return;
@@ -485,7 +454,6 @@ public final class Winter extends JavaPlugin implements Listener {
             if(world.isChunkLoaded((int)Math.floor(chimney.x())>>4,(int)Math.floor(chimney.z())>>4))
                 world.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE,at(chimney),2,.12,.10,.12,.015);
         }
-        fish();
         for(Guest g:guests.values()){
             Player p=g.p;if(p.isDead()||p.getWorld()!=world)continue;
             if(tick%20==0){
@@ -513,17 +481,16 @@ public final class Winter extends JavaPlugin implements Listener {
         String channel=g.localMotion()?GLIDE:CHANNEL;
         if(!p.getListeningPluginChannels().contains(channel)||p.getWorld()!=world)return;
         StringBuilder b=new StringBuilder();
-        b.append(g.ride).append(' ').append(g.blades==null?"-":centi(g.blades.yaw)).append(' ')
-                .append(g.seconds).append(' ').append(g.heat).append(' ').append(g.hits).append(' ').append(g.broken)
-                .append(' ').append(g.task());
+        // Retain the old yaw and broken-block fields for snapshot compatibility.
+        b.append(g.ride).append(" - ").append(g.seconds).append(' ').append(g.heat)
+                .append(' ').append(g.hits).append(" 0 ").append(g.task());
         if(express!=null && near(p,express,88))row(b,"north",express);
         else if(express==null && near(p,santa(),18)) row(b,"santa",santa());
-        if(fish!=null&&near(p,fish,40))row(b,"fish",fish);
         for(int i=0;i<=5;i++)if(near(p,car(i),55))row(b,"rail"+i,car(i));
         for(Guest other:guests.values()){
             Player op=other.p;
             if(op.getWorld()!=world||op.getLocation().distanceSquared(p.getLocation())>4096)continue;
-            if(other.ride==Ride.FLY)row(b,"fly"+op.getEntityId(),new Pose(op.getX(),op.getY()-.4,op.getZ(),op.getYaw()));
+            if(other.ride==Ride.FLY)row(b,"fly"+op.getEntityId(),new Pose(op.getX(),op.getY(),op.getZ(),op.getYaw()));
             if(other.fall>tick)row(b,"fall"+op.getEntityId(),new Pose(op.getX(),op.getY(),op.getZ(),other.fall-tick));
         }
         // Send static details separately, only to players within viewing distance.

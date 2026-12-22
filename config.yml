@@ -1,2 +1,2 @@
-# A snowball hit counts as four points. A broken block counts as one.
+# Each snowball hit counts as four points. Mining has no penalty.
 train-threshold: 20

@@ -12,6 +12,7 @@ public class Palette {
         Bootstrap.bootStrap();
         Set<String> palette=new TreeSet<>();
         new Plan(26).chunks.values().forEach(c->c.values().forEach(t->palette.add(t.state())));
+        Plan.seams.forEach(seam->palette.add(seam.state()));
         for(String s:palette) BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK,"minecraft:"+s,false);
         System.out.println("Parsed "+palette.size()+" states with the Paper registry");
     }

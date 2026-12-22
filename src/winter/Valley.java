@@ -35,6 +35,7 @@ final class Valley extends ChunkGenerator {
             data.setRegion(i,59,j,i+1,h,j+1,Material.DIRT);
             data.setBlock(i,h,j,Material.SNOW_BLOCK);
         }
+        p.ores(cx,cz,(x,y,z,ore)->data.setBlock(x,y,z,state(ore)));
         // A deterministic forest grid with a halo so branches meet across chunk borders.
         for(int gx=(bx-6)>>3;gx<=(bx+21)>>3;gx++) for(int gz=(bz-6)>>3;gz<=(bz+21)>>3;gz++){
             Random rng=new Random(w.getSeed() ^ (gx*341873128712L+gz*132897987541L));

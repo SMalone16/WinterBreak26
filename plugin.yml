@@ -1,12 +1,12 @@
 name: WinterBreak26
-version: 1.0.1
+version: 1.1.0
 api-version: '1.21.11'
 main: winter.Winter
 load: STARTUP
 commands:
   sleigh:
     aliases: [slay]
-    description: Launch a flying sleigh or land safely
+    description: Start a takeoff roll or leave a parked sleigh
   winter:
     description: Show the village guide and your current delivery
   ride:

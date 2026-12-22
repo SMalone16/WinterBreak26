@@ -4,9 +4,12 @@ import java.util.*;
 
 final class Rules {
     static final int TRAIN_SECONDS = 180;
-    static boolean naughty(int hits, int blocks) { return hits > 0 || blocks > 6; }
-    static boolean sentence(int hits, int blocks, int served, int threshold) {
-        return (hits * 4L + blocks) >= (long)threshold * (served + 1L);
+    static boolean naughty(int hits) { return hits > 0; }
+    static boolean sentence(int hits, int served, int threshold) {
+        return hits * 4L >= (long)threshold * (served + 1L);
+    }
+    static boolean canPark(boolean grounded,long tick,long movingUntil) {
+        return grounded && tick>=movingUntil;
     }
     static int seat(Collection<Integer> taken, int capacity) {
         for(int i=0;i<capacity;i++) if(!taken.contains(i)) return i;
@@ -27,35 +30,6 @@ final class Rules {
         }
     }
 
-    static final class Skates {
-        double yaw, speed, takeoff, travel;
-        boolean w,s,j,air,fast;
-        long lastW=-100,lastS=-100, jumped;
-        Skates(double yaw) { this.yaw=yaw; }
-        // The direction of travel is locked during a jump, independently of spin.
-        boolean step(long tick, boolean forward, boolean back, int turn, boolean jump, boolean grounded) {
-            if(forward && !w) { fast=tick-lastW<=7; lastW=tick; }
-            if(back && !s) {
-                if(tick-lastS<=7) speed=0;
-                lastS=tick;
-                fast=false;
-            }
-            boolean launch=jump && !j && grounded && !air;
-            w=forward; s=back; j=jump;
-            if(launch) { air=true; jumped=tick; takeoff=yaw; travel=yaw; }
-            yaw+=turn*(air?18:5);
-            if(!air) travel=yaw;
-            if(back) speed=Math.max(0,speed-.048);
-            else if(forward) speed=Math.min(fast?.66:.34,speed+.027);
-            else speed=Math.max(0,speed-.003);
-            return launch;
-        }
-        boolean landedBadly(long tick, boolean grounded) {
-            if(!air || tick-jumped<4 || !grounded) return false;
-            air=false;
-            return !clean(yaw-takeoff);
-        }
-    }
     record Pose(double x,double y,double z,double yaw) {
         Pose offset(double side, double up, double ahead) {
             double a=Math.toRadians(yaw);

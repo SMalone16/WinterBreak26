@@ -23,13 +23,34 @@ final class Plan {
         for(int i=0;i<w;i++) for(int j=0;j<h;j++) for(int k=0;k<d;k++) put(x+i,y+j,z+k,type);
     }
     static boolean pond(int x,int z) {return x*x/361.0+(z+11)*(z+11)/196.0<=1;}
-    static boolean hole(int x,int z) {return Math.abs(Math.abs(x)-6)<=1 && Math.abs(z+18)<=1;}
     boolean workshop(int x,int z) {return Math.abs(x-wx)<=14 && Math.abs(z-wz)<=14;}
     // Vacant parcel for the future Grinch story. Its own clearing and entrance are
     // independent of the workshop and rail loop, with no quest behaviour yet.
     boolean reserve(int x,int z) {return Math.abs(x+86)<=10 && Math.abs(z-22)<=11;}
     boolean protectedArea(int x,int z){
         return Math.max(Math.abs(x),Math.abs(z))<=57 || workshop(x,z) || reserve(x,z);
+    }
+    // Walk small veins through the stone layer only during initial chunk generation.
+    record Seam(String state,int count,int size,int bottom,int top) {}
+    static final List<Seam> seams=List.of(
+        new Seam("coal_ore",16,14,0,58), new Seam("copper_ore",9,10,-16,54),
+        new Seam("iron_ore",15,9,-48,54), new Seam("gold_ore",5,7,-60,20),
+        new Seam("lapis_ore",4,6,-48,32), new Seam("redstone_ore",8,8,-60,0),
+        new Seam("diamond_ore",3,5,-60,-15), new Seam("emerald_ore",2,3,16,54));
+    interface OreSink { void set(int x,int y,int z,String state); }
+    void ores(int cx,int cz,OreSink sink) {
+        Random r=new Random(seed ^ 0x51c2aL ^ (cx*341873128712L+cz*132897987541L));
+        for(Seam seam:seams)for(int i=0;i<seam.count;i++) {
+            int x=r.nextInt(16),z=r.nextInt(16),y=r.nextInt(seam.bottom,seam.top+1);
+            for(int k=0;k<seam.size;k++){
+                if(!protectedArea(cx*16+x,cz*16+z))sink.set(x,y,z,seam.state);
+                switch(r.nextInt(3)){
+                    case 0 -> x=Math.clamp(x+(r.nextBoolean()?1:-1),0,15);
+                    case 1 -> y=Math.clamp(y+(r.nextBoolean()?1:-1),seam.bottom,seam.top);
+                    default -> z=Math.clamp(z+(r.nextBoolean()?1:-1),0,15);
+                }
+            }
+        }
     }
     int ground(int x,int z) {
         double blend=Math.clamp((Math.max(Math.abs(x),Math.abs(z))-56)/22.,0,1);
@@ -48,7 +69,7 @@ final class Plan {
             if(pond(x,z)) {
                 put(x,59,z,"prismarine");
                 box(x,60,z,1,3,1,"water");
-                put(x,63,z,hole(x,z)?"water":"packed_ice");
+                put(x,63,z,"packed_ice");
                 if((x*x+z*z)%17==0) put(x,59,z,"sea_lantern");
             } else if(ax<=2 || Math.abs(ax-22)<=1 || Math.abs(ax-36)<=1 ||
                     Math.abs(az-28)<=1 || Math.abs(z-15)<=1 || z>=5&&z<=24&&ax<=18 ||
@@ -61,7 +82,6 @@ final class Plan {
                 put(x,64,z,"rail[shape="+shape+"]");
             }
         }
-        put(0,64,-19,"chest[facing=south]");
         for(int i:new int[]{-1,1}) {
             lamp(3*i,-26);
             for(int j:new int[]{-1,1}) {
