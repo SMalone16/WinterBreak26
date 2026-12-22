@@ -295,6 +295,13 @@ export function bearing (pos, yaw, target) {
   return ['↑','↗','→','↘','↓','↙','←','↖'][(octant % 8 + 8) % 8] + ' ' + Math.round(distance) + 'm   •   '
 }
 
+// The pinned protocol writer adds an absolute C-string end offset twice
+// for a third entry. Paper accumulates registrations across packets.
+export function registerWinterChannels (client, motion) {
+  const names = motion ? [channel, glide, voiceChannel] : [channel, voiceChannel]
+  for (const name of names) client.writeChannel?.('minecraft:register', [name])
+}
+
 export function attachWinter (bot, viewer, getWorld, frames, options) {
   const client = bot._client
   const cache = new Map(), objects = new Map(), falls = new Map()
@@ -475,7 +482,7 @@ export function attachWinter (bot, viewer, getWorld, frames, options) {
     if (panel.textContent !== hint) panel.textContent = hint
   }
   client.once('login', () => {
-    client.writeChannel?.('minecraft:register', typeof bot.spoofControlState === 'function' ? [channel, glide, voiceChannel] : [channel, voiceChannel])
+    registerWinterChannels(client, typeof bot.spoofControlState === 'function')
   })
   client.once('end', stop)
   client.on('custom_payload', packet => {
