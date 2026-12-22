@@ -1,3 +1,4 @@
+import { speaking } from './winterVoice.mjs'
 // Original eight-bar winter miniatures, synthesized locally. Each pair of
 // digits is two eighth notes in the major scale. A dash lets the bell ring.
 const songs = [
@@ -34,7 +35,7 @@ export function startWinterMusic (bot, options, win = window) {
   }
   function play () {
     if (!ctx || ctx.state !== 'running') return
-    const target = options.enableMusic ? options.volume * options.musicVolume / 10000 : 0
+    const target = options.enableMusic ? options.volume * options.musicVolume / 10000 * (speaking.has(bot) ? .18 : 1) : 0
     if (target !== volume) {
       volume = target
       master.gain.setTargetAtTime(volume, ctx.currentTime, .025)

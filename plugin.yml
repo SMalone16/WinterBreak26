@@ -1,5 +1,5 @@
 name: WinterBreak26
-version: 1.1.0
+version: 1.2.0
 api-version: '1.21.11'
 main: winter.Winter
 load: STARTUP
@@ -10,7 +10,7 @@ commands:
   winter:
     description: Show the village guide and your current delivery
   ride:
-    description: Board Santa's sleigh or the Merry Express nearby
+    description: Board the Merry Express nearby
     aliases: [board]
   village:
     description: Return to Lantern Square

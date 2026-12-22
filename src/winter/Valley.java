@@ -23,7 +23,7 @@ final class Valley extends ChunkGenerator {
             public List<Biome> getBiomes(WorldInfo w){return List.of(Biome.SNOWY_TAIGA);}
         };
     }
-    @Override public Location getFixedSpawnLocation(World w,Random rng){return new Location(w,.5,64,23.5,180,0);}
+    @Override public Location getFixedSpawnLocation(World w,Random rng){return new Location(w,.5,64,23.5,77,0);}
     @Override public int getBaseHeight(WorldInfo w,Random r,int x,int z,HeightMap map){return plan(w).ground(x,z)+1;}
     @Override public void generateNoise(WorldInfo w,Random r,int cx,int cz,ChunkData data) {
         Plan p=plan(w);

@@ -48,12 +48,4 @@ final class Rules {
             default -> new Pose(-R+.5,64.1,v+.5,0);
         };
     }
-    // Park before midnight, then lift off into two circuits and ease back to the same platform.
-    static Pose midnight(long time) {
-        if(time<17400 || time>=19800) return null;
-        double t=Math.max(0,(time-18000)/1800.0);
-        double a=4*Math.PI*(t-Math.sin(2*Math.PI*t)/(2*Math.PI));
-        return new Pose(.5+32*Math.sin(a),64.3+24*Math.min(1,Math.sin(Math.PI*t)*3),
-                -6+33*Math.cos(a),-90-Math.toDegrees(a));
-    }
 }

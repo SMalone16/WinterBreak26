@@ -3,9 +3,11 @@ import { Buffer } from 'buffer'
 import { rig, targetPose } from './wrestlingPoses.mjs'
 
 import { startWinterMusic } from './winterMusic.mjs'
+import { startVoice } from './winterVoice.mjs'
 import { attachMotion } from './winterMotion.mjs'
 
 const rad = Math.PI / 180
+const voiceChannel = 'pawling:santa'
 const glide = 'pawling:runners'
 const channel = 'pawling:winter'
 const red = 0xd32036, cranberry = 0x881730, green = 0x11604b, gold = 0xffbe48
@@ -104,7 +106,8 @@ function sled (b, royal) {
   b(0, 1.4, -d / 2, w, .1, .18, gold)
   b(0, .72, d / 2, w, .51, .16, red)
   if (royal) {
-    santa(b, .53, 1.81)
+    // Gold floor trim identifies the walk-on area while docked.
+    for (let i = -1; i <= 1; i++) b(i * .84, .56, 0, .65, .04, 2.9, gold)
     for (const k of [-1, 1]) b(.41 * k, .92, 6.6, .044, .045, 9, gold)
   } else {
     b(0, 1.07, -1.36, .65, .71, .58, green)
@@ -188,7 +191,7 @@ function snowfolk (b, bonnet) {
   if (bonnet) b(.14, 3.71, 0, .29, .27, .29, white)
 }
 
-const signs = { Cocoa: 'HOT CHOCOLATE', Bakery: 'GINGERBREAD', Hearth: 'HOT POTATOES', Station: 'MERRY EXPRESS' }
+const signs = { Workshop: 'SANTA’S TOY SHOP', Cocoa: 'HOT CHOCOLATE', Bakery: 'GINGERBREAD', Hearth: 'HOT POTATOES', Station: 'MERRY EXPRESS' }
 function sign (kind) {
   const canvas = document.createElement('canvas')
   canvas.width = 512
@@ -218,8 +221,37 @@ export function model (kind) {
   if (Object.hasOwn(signs, kind)) group.add(sign(kind))
   else if (kind === 'bonnet' || kind === 'tophat') add(b => snowfolk(b, kind === 'bonnet'))
   else if (kind === 'santa') add(b => santa(b, 0, 0))
+  else if (kind === 'elf') add(b => santa((x,y,z,w,h,d,c) => b(x*.8,y*.8,z*.8,w*.8,h*.8,d*.8,c===red?green:c), 0, 0))
+  else if (kind.startsWith('treats')) add(b => {
+    if (kind !== 'treats1') {
+      b(-.14,.02,0,.41,.04,.38,white)
+      for (const k of [-1, 1]) {
+        b(-.14,.08,k*.08,.23,.07,.14,tan)
+        b(-.19,.12,k*.08,.04,.025,.04,dark)
+        b(-.1,.12,k*.1,.05,.025,.05,brown)
+      }
+    }
+    if (kind !== 'treats2') {
+      b(.2,.15,0,.2,.3,.2,0xb3e4f6)
+      b(.2,.28,0,.21,.04,.21,white)
+      b(.24,.37,.03,.035,.16,.035,red)
+    }
+  })
+  else if (kind.startsWith('parcel')) add(b => {
+    const paper = [red, green, 0x4a8be1][+kind.at(-1)]
+    const ribbon = kind === 'parcel1' ? gold : white
+    b(0,.32,0,.78,.62,.78,paper)
+    b(0,.59,0,.84,.12,.84,paper)
+    b(0,.34,0,.14,.67,.85,ribbon)
+    b(0,.34,0,.85,.67,.14,ribbon)
+    for (const k of [-1,1]) {
+      b(k*.13,.74,0,.18,.12,.14,ribbon)
+      b(k*.2,.78,0,.07,.13,.14,ribbon)
+    }
+  })
   else if (kind === 'north') {
     add(b => sled(b, true))
+    add(b => santa(b, .53, 1.81), 'driver')
     for (let i = 0; i < 5; i++) {
       add(b => {
         if (i === 4) deer(b, 0, 0, true)
@@ -247,17 +279,26 @@ export function decode (data) {
     const [id, ...values] = line.split(' ')
     if (values.length !== 4 || !values.every(x => Number.isFinite(+x) && Math.abs(+x) <= 1e9)) continue
     const [x, y, z, angle] = values.map(v => +v / 100)
-    if (!(lights ? /^(fir([6-9]|1[0-5])|eave|bonnet|tophat|Cocoa|Bakery|Hearth|Station)$/ : /^(rail[0-5]|north|santa|(fall|fly)\d+)$/).test(id)) continue
+    if (!(lights ? /^(fir([6-9]|1[0-5])|eave|bonnet|tophat|Cocoa|Bakery|Hearth|Station|Workshop)$/ : /^(rail[0-5]|north|santa|elf|target|seat|treats[0-2]|parcel[0-2]|(fall|fly)\d+)$/).test(id)) continue
     const kind = id.startsWith('rail') ? (id === 'rail0' ? 'engine' : 'coach') : id.replace(/^fly\d+$/, 'fly')
-    rows.push({ key: lights ? [id, x, z].join(':') : id, kind, x, y, z, angle })
+    rows.push({ key: lights || id.startsWith('parcel') || id.startsWith('treats') ? [id, x, z].join(':') : id, kind, x, y, z, angle })
   }
   return { lights, rows, mode, yaw, seconds: +seconds, heat: +heat, hits: +hits, blocks: +blocks, task: task.join(' ') }
+}
+
+export function bearing (pos, yaw, target) {
+  if (!target) return ''
+  const dx = target.x - pos.x, dz = target.z - pos.z
+  const distance = Math.hypot(dx, dz)
+  if (distance < 1.2) return ''
+  const octant = Math.round((Math.atan2(dx, -dz) + yaw) * 4 / Math.PI)
+  return ['↑','↗','→','↘','↓','↙','←','↖'][(octant % 8 + 8) % 8] + ' ' + Math.round(distance) + 'm   •   '
 }
 
 export function attachWinter (bot, viewer, getWorld, frames, options) {
   const client = bot._client
   const cache = new Map(), objects = new Map(), falls = new Map()
-  let world, status, details, panel, last, stopMusic, previous = 0, perspective, driver
+  let voice, world, status, details, panel, last, stopMusic, previous = 0, perspective, driver
   let entities, original, restore = []
   function clearPoses () {
     for (const undo of restore) undo()
@@ -289,7 +330,7 @@ export function attachWinter (bot, viewer, getWorld, frames, options) {
     if (!world?.sceneOrigin || !data) return
     const seen = new Set()
     for (const row of data.rows) {
-      if (row.key.startsWith('fall')) continue
+      if (row.key === 'target' || row.key === 'seat' || row.key.startsWith('fall')) continue
       seen.add(row.key)
       let obj = objects.get(row.key)
       if (!obj) {
@@ -325,6 +366,8 @@ export function attachWinter (bot, viewer, getWorld, frames, options) {
   function stop () {
     driver?.dispose()
     driver = undefined
+    voice?.dispose()
+    voice = undefined
     stopMusic?.()
     stopMusic = undefined
     const index = frames.indexOf(frame)
@@ -362,6 +405,7 @@ export function attachWinter (bot, viewer, getWorld, frames, options) {
     previous = now
     const me = bot.entity
     camera(status.mode === 'FLY' || falls.has(me.id))
+    voice?.update(status.task)
     const pose = driver?.track.sample(me, now)
     const pos = pose?.pos ?? me.position
     if (pose) {
@@ -378,8 +422,6 @@ export function attachWinter (bot, viewer, getWorld, frames, options) {
         continue
       }
       const distance = Math.hypot(t.x - pos.x, t.y - pos.y, t.z - pos.z)
-      if (key === 'santa' && distance < 3.6) hint = 'Santa   •   Right-click or /work'
-      if (key === 'north' && distance < 8) hint = '/board   •   Santa’s midnight ride'
       if (key.startsWith('rail') && distance < 7) hint = '/board   •   Merry Express'
       const mine = key === 'fly' + me.id
       if (mine) {
@@ -395,7 +437,18 @@ export function attachWinter (bot, viewer, getWorld, frames, options) {
       obj.yaw += Math.atan2(Math.sin(delta), Math.cos(delta)) * a
       root.position.set(obj.x, obj.y, obj.z)
       root.rotation.y = obj.yaw
-      if (key === 'north') for (let i = 1; i < root.children.length; i++) {
+      if (key === 'north') {
+        root.children[1].visible = !objects.has('santa')
+        // Sample the rider and sleigh together so the camera never bounces between packets.
+        if (status.mode === 'SANTA') {
+          const seat = status.rows.find(row => row.key === 'seat')
+          if (seat) {
+            const focus = pos.clone().set(obj.x + seat.x - t.x, obj.y + seat.y - t.y, obj.z + seat.z - t.z)
+            viewer.backend?.updateCamera(focus, me.yaw, me.pitch, { instant: true })
+          }
+        }
+      }
+      if (key === 'north') for (let i = 2; i < root.children.length; i++) {
         root.children[i].position.y = .13 * Math.sin(now / 130 + i * 1.3)
         root.children[i].rotation.x = .09 * Math.cos(now / 140 + i)
       }
@@ -416,15 +469,20 @@ export function attachWinter (bot, viewer, getWorld, frames, options) {
       hint = phase + '   •   ' + Math.round((m?.speed ?? 0) * 20) + ' b/s   •   ' + advice[phase]
     }
     if (status.mode === 'TRAIN') hint = status.seconds ? 'Merry Express   •   ' + status.seconds + 's remaining' : 'Merry Express   •   /board to leave'
-    if (status.mode === 'SANTA') hint = 'Midnight flight   •   /board to leave'
+    if (status.mode === 'SANTA' || (status.mode === 'WALK' && !driver?.motion.skating && !hint.includes('Express'))) hint = status.task
+    if (status.mode === 'WALK' && hint === status.task) hint = bearing(pos, me.yaw, status.rows.find(r => r.key === 'target')) + hint
     if (falls.has(me.id)) hint = 'Wipeout!   −2 ♥'
     if (panel.textContent !== hint) panel.textContent = hint
   }
   client.once('login', () => {
-    client.writeChannel?.('minecraft:register', typeof bot.spoofControlState === 'function' ? [channel, glide] : [channel])
+    client.writeChannel?.('minecraft:register', typeof bot.spoofControlState === 'function' ? [channel, glide, voiceChannel] : [channel, voiceChannel])
   })
   client.once('end', stop)
   client.on('custom_payload', packet => {
+    if (packet.channel === voiceChannel && packet.data?.length <= 24) {
+      voice?.say(Buffer.from(packet.data).toString())
+      return
+    }
     if ((packet.channel !== channel && packet.channel !== glide) || !packet.data || packet.data.length > 16384) return
     const data = decode(packet.data)
     if (!data) return
@@ -443,6 +501,7 @@ export function attachWinter (bot, viewer, getWorld, frames, options) {
     panel = document.createElement('div')
     panel.style.cssText = 'position:fixed;bottom:16%;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;text-align:center;padding:6px 14px;border:1px solid #f6ce82;border-radius:6px;color:#fff1d3;background:#123731e0;pointer-events:none;z-index:25;font:600 clamp(11px,1.15vw,15px)/1.5 system-ui'
     document.body.append(panel)
+    voice = startVoice(bot, options)
     stopMusic = startWinterMusic(bot, options)
     frames.push(frame)
   })

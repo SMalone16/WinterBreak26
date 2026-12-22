@@ -149,6 +149,56 @@ final class Plan {
             lamp(wx+3*i,wz+9);
             gift(wx+3*i,64,wz+6,i>0);
         }
+        deliveries();
+    }
+    // The same small footprint is applied once to existing protected village chunks.
+    final Map<Long,List<Tile>> retrofit=new HashMap<>();
+    void fit(int x,int y,int z,String state){
+        put(x,y,z,state);
+        retrofit.computeIfAbsent(key(x>>4,z>>4),k->new ArrayList<>()).add(new Tile(x,y,z,state));
+    }
+    void deck(int x,int y,int z){
+        for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++)fit(x+i,y,z+j,"gold_block");
+    }
+    void deliveries(){
+        deck(0,63,26);
+        fit(-3,64,26,"barrel[facing=up]");
+        fit(-3,63,26,"red_wool");
+        // Open-front toy booth, facing the square.
+        for(int x=-12;x<=-6;x++){
+            for(int z=23;z<=26;z++)fit(x,68,z,(x%2==0?"red":"white")+"_wool");
+            fit(x,67,23,x%2==0?"spruce_leaves[persistent=true]":"red_wool");
+            if(x==-12||x==-6)for(int y=64;y<68;y++)fit(x,y,26,"spruce_log");
+        }
+        fit(-11,64,25,"crafting_table");
+        fit(-7,64,25,"loom");
+        fit(-9,64,25,"bell[attachment=floor]");
+        fit(-9,67,25,"lantern[hanging=true]");
+        for(var h:homes){
+            int x=h.x(),f=-Integer.signum(h.z()),z=h.z()-4*f;
+            for(int i=-2;i<=4;i++)for(int j=-3;j<=3;j++)fit(x+i,72,z+j,"snow_block");
+            deck(x,72,z);
+            // The chimney is a real ladder shaft. Keep two blocks of headroom into the room.
+            int shaft=z-3*f;
+            for(int y=64;y<=72;y++){
+                fit(x+3,y,shaft-f,"bricks");
+                fit(x+3,y,shaft,"ladder[facing="+(f==1?"south":"north")+"]");
+                if(y>=67){
+                    fit(x+2,y,shaft,"bricks");
+                    fit(x+4,y,shaft,"bricks");
+                    fit(x+3,y,shaft+f,"bricks");
+                }
+            }
+            fit(x+3,73,shaft,"air");
+            for(int i:new int[]{2,4})fit(x+i,73,shaft,"lantern");
+            fit(x+3,64,shaft+f,"air");
+            fit(x+3,65,shaft+f,"air");
+            fit(x+3,63,shaft,"shroomlight");
+            fit(x-3,64,z+2*f,"yellow_carpet");
+            fit(x-3,65,z+2*f,"air");
+            fit(x+3,64,z+f,"spruce_planks");
+            fit(x+3,65,z+f,"cake");
+        }
     }
     void lamp(int x,int z) {
         put(x,64,z,"stone_bricks");

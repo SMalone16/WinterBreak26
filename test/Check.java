@@ -27,9 +27,39 @@ public class Check {
         landing.launch(0,40);
         landing.clear();
         assert !landing.touchdown(70);
-        assert midnight(17399)==null && midnight(17400).y()<65 && midnight(18300).y()>80 && midnight(19800)==null;
         assert train(0).equals(train(8*R));
         Plan p=new Plan(26);
+        Route r=new Route();
+        long now=20;
+        for(int circuit=0;circuit<8;circuit++){
+            assert r.idle() && r.leg==0 && !r.flying;
+            assert r.onDeck(p,.5,64,26.5)&&!r.onDeck(p,.5,67,26.5)&&!r.onDeck(p,-1,64,26.5);
+            r.open(now);
+            assert r.left(now)==35 && r.left(now+400)==15 && r.left(now+600)==5;
+            assert r.house(p,1)!=r.house(p,2);
+            for(int leg=0;leg<3;leg++){
+                now=r.until;
+                Pose a=r.pad(p,leg), b=r.pad(p,leg+1);
+                assert r.position(p,now).equals(a);
+                r.depart(now);
+                assert !r.onDeck(p,a.x(),a.y(),a.z());
+                Pose last=a;
+                for(;now<=r.until;now++){
+                    Pose q=r.position(p,now);
+                    assert Math.hypot(q.x()-last.x(),q.z()-last.z())<1.15;
+                    assert Math.abs(q.y()-last.y())<.7;
+                    if(q.y()<85)assert Math.min(Math.hypot(q.x()-a.x(),q.z()-a.z()),Math.hypot(q.x()-b.x(),q.z()-b.z()))<1;
+                    last=q;
+                }
+                assert last.equals(b);
+                r.land(now);
+                if(leg<2)assert r.left(now)==75;
+            }
+        }
+        assert r.idle()&&r.first==0;
+        assert tile(p,-11,64,25).equals("crafting_table")&&tile(p,-7,64,25).equals("loom");
+        assert tile(p,-9,64,25).startsWith("bell")&&tile(p,-3,64,26).startsWith("barrel");
+        for(var chunk:p.retrofit.values())for(var t:chunk)assert p.protectedArea(t.x(),t.z());
         Map<Integer,String> ore=new HashMap<>(), repeat=new HashMap<>();
         p.ores(0,0,(x,y,z,state)->{throw new AssertionError("Town ore");});
         p.ores(6,6,(x,y,z,state)->{
@@ -41,6 +71,16 @@ public class Check {
         assert p.homes.size()==8&&p.shops.size()==4;
         for(var h:p.homes){
             assert tile(p,h.x(),64,h.z()).contains("door");
+            int side=Integer.signum(h.z()),z=h.z()+4*side,shaft=z+3*side;
+            for(int y=64;y<=72;y++)assert tile(p,h.x()+3,y,shaft).startsWith("ladder");
+            for(int y=64;y<=65;y++)assert tile(p,h.x()+3,y,shaft-side).equals("air");
+            assert tile(p,h.x()+3,73,shaft).equals("air");
+            assert tile(p,h.x()-3,64,z-2*side).equals("yellow_carpet");
+            assert tile(p,h.x()+3,65,z-side).equals("cake");
+            for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+                assert tile(p,h.x()+i,72,z+j).equals("gold_block");
+                assert tile(p,h.x()+i,73,z+j).equals("air");
+            }
             for(int d=1;d<=4;d++)assert tile(p,h.x(),64,h.z()-Integer.signum(h.z())*d).equals("air");
         }
         assert tile(p,0,64,23).equals("air");
